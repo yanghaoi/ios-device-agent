@@ -33,7 +33,7 @@ jobs:
       - name: Install iOS SDK for Theos
         run: |
           curl -fsSL -o /tmp/sdk.tar.xz \
-            https://github.com/theos/sdks/releases/download/master/iPhoneOS16.5.sdk.tar.xz
+            https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz
           tar -xJf /tmp/sdk.tar.xz -C $THEOS/sdks
           ls $THEOS/sdks
 

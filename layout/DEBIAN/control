@@ -1,0 +1,10 @@
+Package: com.yhrepo.yhagent
+Name: yhagent
+Version: 0.1.0
+Architecture: iphoneos-arm64
+Description: Device-side capability probe for screen capture research
+Maintainer: YhRepo
+Author: YhRepo
+Section: Development
+Depends: firmware (>= 14.0)
+Installed-Size: 64

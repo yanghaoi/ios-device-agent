@@ -1,0 +1,62 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "Makefile"
+      - "layout/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path || true
+          echo "available SDKs:"
+          ls /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/ || true
+
+      - name: Install Theos
+        run: |
+          export THEOS=$RUNNER_TEMP/theos
+          echo "THEOS=$THEOS" >> $GITHUB_ENV
+          git clone --recursive --depth 1 https://github.com/theos/theos.git $THEOS
+          mkdir -p $THEOS/sdks
+
+      - name: Install iOS SDK for Theos
+        run: |
+          curl -fsSL -o /tmp/sdk.tar.xz \
+            https://github.com/theos/sdks/releases/download/master/iPhoneOS16.5.sdk.tar.xz
+          tar -xJf /tmp/sdk.tar.xz -C $THEOS/sdks
+          ls $THEOS/sdks
+
+      - name: Install ldid
+        run: brew install ldid || true
+
+      - name: Build package
+        working-directory: .
+        run: |
+          make package FINALPACKAGE=1 DEBUG=0 2>&1 | tail -40
+
+      - name: Inspect package
+        working-directory: .
+        run: |
+          ls -la packages/ || true
+          for f in packages/*.deb; do
+            echo "=== $f"
+            dpkg-deb -I "$f" || true
+            dpkg-deb -c "$f" || true
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yhagent-deb
+          path: packages/*.deb
+          if-no-files-found: error

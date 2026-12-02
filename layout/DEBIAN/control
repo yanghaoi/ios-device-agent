@@ -7,4 +7,3 @@ Maintainer: YhRepo
 Author: YhRepo
 Section: Development
 Depends: firmware (>= 14.0)
-Installed-Size: 64

@@ -5,6 +5,15 @@
 #import <mach/mach.h>
 #import <sys/stat.h>
 
+static void step(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stdout, fmt, ap);
+    va_end(ap);
+    fprintf(stdout, "\n");
+    fflush(stdout);
+}
+
 static void *resolve(const char *name) {
     void *p = dlsym(RTLD_DEFAULT, name);
     if (p) return p;
@@ -24,7 +33,10 @@ static void *resolve(const char *name) {
 
 static CFStringRef cfstr_key(const char *symName) {
     void *sym = resolve(symName);
-    if (!sym) return NULL;
+    if (!sym) {
+        step("  key %s MISSING", symName);
+        return NULL;
+    }
     return *(CFStringRef *)sym;
 }
 
@@ -32,6 +44,7 @@ static IOSurfaceRef create_surface(uint32_t w, uint32_t h) {
     uint32_t bpe = 4;
     uint32_t bpr = w * bpe;
 
+    step("[1] resolving property keys");
     CFStringRef kGlobal = cfstr_key("kIOSurfaceIsGlobal");
     CFStringRef kWidth = cfstr_key("kIOSurfaceWidth");
     CFStringRef kHeight = cfstr_key("kIOSurfaceHeight");
@@ -40,33 +53,40 @@ static IOSurfaceRef create_surface(uint32_t w, uint32_t h) {
     CFStringRef kFmt = cfstr_key("kIOSurfacePixelFormat");
     CFStringRef kSize = cfstr_key("kIOSurfaceAllocSize");
 
-    if (!kWidth || !kHeight) {
-        printf("property keys missing\n");
+    if (!kWidth || !kHeight || !kBPE || !kBPR || !kFmt) {
+        step("  required key missing, abort");
         return NULL;
     }
 
+    step("[2] building dict");
     CFMutableDictionaryRef dict = CFDictionaryCreateMutable(
         kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
         &kCFTypeDictionaryValueCallBacks);
-    if (kGlobal) CFDictionarySetValue(dict, kGlobal, kCFBooleanTrue);
+    if (!dict) { step("  dict alloc failed"); return NULL; }
+
     CFNumberRef nBPE = CFNumberCreate(NULL, kCFNumberSInt32Type, &bpe);
-    CFDictionarySetValue(dict, kBPE, nBPE);
     CFNumberRef nBPR = CFNumberCreate(NULL, kCFNumberSInt32Type, &bpr);
-    CFDictionarySetValue(dict, kBPR, nBPR);
     CFNumberRef nW = CFNumberCreate(NULL, kCFNumberSInt32Type, &w);
-    CFDictionarySetValue(dict, kWidth, nW);
     CFNumberRef nH = CFNumberCreate(NULL, kCFNumberSInt32Type, &h);
-    CFDictionarySetValue(dict, kHeight, nH);
     uint32_t fmt = 0x42475241;
     CFNumberRef nFmt = CFNumberCreate(NULL, kCFNumberSInt32Type, &fmt);
-    CFDictionarySetValue(dict, kFmt, nFmt);
     uint32_t allocSize = bpr * h;
     CFNumberRef nSize = CFNumberCreate(NULL, kCFNumberSInt32Type, &allocSize);
-    if (kSize) CFDictionarySetValue(dict, kSize, nSize);
 
+    CFDictionarySetValue(dict, kBPE, nBPE);
+    CFDictionarySetValue(dict, kBPR, nBPR);
+    CFDictionarySetValue(dict, kWidth, nW);
+    CFDictionarySetValue(dict, kHeight, nH);
+    CFDictionarySetValue(dict, kFmt, nFmt);
+    if (kSize) CFDictionarySetValue(dict, kSize, nSize);
+    if (kGlobal) CFDictionarySetValue(dict, kGlobal, kCFBooleanTrue);
+
+    step("[3] calling IOSurfaceCreate");
     IOSurfaceRef (*iosCreate)(CFDictionaryRef) =
         (IOSurfaceRef (*)(CFDictionaryRef))resolve("IOSurfaceCreate");
+    step("  IOSurfaceCreate=%p", iosCreate);
     IOSurfaceRef surface = iosCreate ? iosCreate(dict) : NULL;
+    step("  surface=%p", surface);
 
     CFRelease(nBPE); CFRelease(nBPR); CFRelease(nW); CFRelease(nH);
     CFRelease(nFmt); CFRelease(nSize);
@@ -75,77 +95,19 @@ static IOSurfaceRef create_surface(uint32_t w, uint32_t h) {
     return surface;
 }
 
-static BOOL write_png(const uint8_t *argb, uint32_t w, uint32_t h, uint32_t bpr,
-                      const char *path) {
-    const size_t dstBPR = (size_t)w * 4;
-    uint8_t *bgra = malloc(dstBPR * h);
-    if (!bgra) return NO;
-
-    for (uint32_t y = 0; y < h; y++) {
-        const uint8_t *src = argb + (size_t)y * bpr;
-        uint8_t *dst = bgra + (size_t)y * dstBPR;
-        for (uint32_t x = 0; x < w; x++) {
-            uint8_t a = src[x * 4 + 0];
-            uint8_t r = src[x * 4 + 1];
-            uint8_t g = src[x * 4 + 2];
-            uint8_t b = src[x * 4 + 3];
-            dst[x * 4 + 0] = b;
-            dst[x * 4 + 1] = g;
-            dst[x * 4 + 2] = r;
-            dst[x * 4 + 3] = a;
-        }
-    }
-
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(
-        bgra, w, h, 8, dstBPR, cs,
-        kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
-    free(bgra);
-    if (!ctx) { CGColorSpaceRelease(cs); return NO; }
-
-    CGImageRef img = CGBitmapContextCreateImage(ctx);
-    BOOL ok = NO;
-    if (img) {
-        CFURLRef url = CFURLCreateFromFileSystemRepresentation(
-            NULL, (const UInt8 *)path, strlen(path), false);
-        if (url) {
-            CGImageDestinationRef dst = CGImageDestinationCreateWithURL(
-                url, CFSTR("public.png"), 1, NULL);
-            if (dst) {
-                CGImageDestinationAddImage(dst, img, NULL);
-                ok = CGImageDestinationFinalize(dst);
-                CFRelease(dst);
-            }
-            CFRelease(url);
-        }
-        CGImageRelease(img);
-    }
-    CGContextRelease(ctx);
-    CGColorSpaceRelease(cs);
-
-    if (!ok) {
-        size_t len = dstBPR * h;
-        FILE *f = fopen(path, "wb");
-        if (f) {
-            fwrite(bgra, 1, len, f);
-            fclose(f);
-        }
-    }
-    return ok;
-}
-
 int main(int argc, char *argv[]) {
     @autoreleasepool {
+        setbuf(stdout, NULL);
+        step("yhagent capture");
+
         uint32_t w = 750, h = 1334;
         const char *outPath = "/var/mobile/yhagent_shot.png";
         if (argc > 1) outPath = argv[1];
         if (argc > 3) { w = (uint32_t)atoi(argv[2]); h = (uint32_t)atoi(argv[3]); }
-
-        printf("capture %ux%u -> %s\n", w, h, outPath);
+        step("target %ux%u -> %s", w, h, outPath);
 
         IOSurfaceRef surface = create_surface(w, h);
-        printf("%-28s %s\n", "IOSurfaceCreate", surface ? "OK" : "FAILED");
-        if (!surface) return 1;
+        if (!surface) { step("surface creation failed"); return 2; }
 
         uint32_t (*getW)(IOSurfaceRef) = (uint32_t (*)(IOSurfaceRef))resolve("IOSurfaceGetWidth");
         uint32_t (*getH)(IOSurfaceRef) = (uint32_t (*)(IOSurfaceRef))resolve("IOSurfaceGetHeight");
@@ -158,46 +120,86 @@ int main(int argc, char *argv[]) {
         uint32_t gw = getW(surface), gh = getH(surface);
         uint32_t bpr = getBPR(surface);
         size_t alloc = getAlloc(surface);
-        printf("%-28s %u x %u, bpr=%u, alloc=%zu\n", "surface", gw, gh, bpr, alloc);
+        step("[4] surface %u x %u, bpr=%u, alloc=%zu", gw, gh, bpr, alloc);
 
         mach_port_name_t (*getPort)(mach_port_name_t) =
             (mach_port_name_t (*)(mach_port_name_t))resolve("CARenderServerGetServerPort");
         void (*renderDisplay)(mach_port_name_t, CFStringRef, IOSurfaceRef, int, int) =
             (void (*)(mach_port_name_t, CFStringRef, IOSurfaceRef, int, int))
             resolve("CARenderServerRenderDisplay");
-
-        if (!getPort || !renderDisplay) {
-            printf("render symbols missing\n");
-            CFRelease(surface);
-            return 1;
-        }
+        step("[5] getPort=%p renderDisplay=%p", getPort, renderDisplay);
+        if (!getPort || !renderDisplay) { CFRelease(surface); return 3; }
 
         mach_port_name_t port = getPort(0);
-        printf("%-28s %u (0x%x)\n", "server port", port, port);
+        step("[6] server port=%u (0x%x)", port, port);
 
+        step("[7] rendering");
         renderDisplay(port, CFSTR("LCD"), surface, 0, 0);
-        printf("%-28s done\n", "renderDisplay");
+        step("[8] render returned");
 
+        step("[9] locking surface");
         lock(surface, 0, NULL);
         uint8_t *base = (uint8_t *)getBase(surface);
-        BOOL ok = NO;
+        step("[10] base=%p", base);
+
+        int nonZero = 0;
         if (base) {
-            size_t nonZero = 0;
             size_t sample = alloc < (size_t)bpr * 32 ? alloc : (size_t)bpr * 32;
             for (size_t i = 0; i < sample; i++) if (base[i]) nonZero++;
-            printf("%-28s %s (non-zero %zu / %zu in first rows)\n",
-                   "pixels", nonZero ? "HAS DATA" : "ALL ZERO", nonZero, sample);
-            ok = write_png(base, gw, gh, bpr, outPath);
+            step("[11] non-zero %d / %zu in first rows", nonZero, sample);
         }
         unlock(surface, 0, NULL);
 
-        printf("%-28s %s\n", "write png", ok ? "OK" : "FAILED");
+        step("[12] writing png");
+        BOOL ok = NO;
+        if (base && nonZero > 0) {
+            const size_t dstBPR = (size_t)gw * 4;
+            uint8_t *bgra = malloc(dstBPR * gh);
+            if (bgra) {
+                for (uint32_t y = 0; y < gh; y++) {
+                    const uint8_t *src = base + (size_t)y * bpr;
+                    uint8_t *dst = bgra + (size_t)y * dstBPR;
+                    for (uint32_t x = 0; x < gw; x++) {
+                        dst[x*4+0] = src[x*4+3];
+                        dst[x*4+1] = src[x*4+2];
+                        dst[x*4+2] = src[x*4+1];
+                        dst[x*4+3] = src[x*4+0];
+                    }
+                }
+                CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                CGContextRef ctx = CGBitmapContextCreate(
+                    bgra, gw, gh, 8, dstBPR, cs,
+                    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+                step("  ctx=%p", ctx);
+                if (ctx) {
+                    CGImageRef img = CGBitmapContextCreateImage(ctx);
+                    step("  img=%p", img);
+                    if (img) {
+                        CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+                            NULL, (const UInt8 *)outPath, (CFIndex)strlen(outPath), false);
+                        CGImageDestinationRef d = CGImageDestinationCreateWithURL(
+                            url, CFSTR("public.png"), 1, NULL);
+                        step("  dest=%p", d);
+                        if (d) {
+                            CGImageDestinationAddImage(d, img, NULL);
+                            ok = CGImageDestinationFinalize(d);
+                            CFRelease(d);
+                        }
+                        CFRelease(url);
+                        CGImageRelease(img);
+                    }
+                    CGContextRelease(ctx);
+                }
+                CGColorSpaceRelease(cs);
+                free(bgra);
+            }
+        }
+
+        step("[13] write %s", ok ? "OK" : "FAILED");
         CFRelease(surface);
 
         struct stat st;
-        if (stat(outPath, &st) == 0) {
-            printf("%-28s %lld bytes\n", "file size", (long long)st.st_size);
-        }
-        return ok ? 0 : 1;
+        if (stat(outPath, &st) == 0) step("[14] file %lld bytes", (long long)st.st_size);
+        return ok ? 0 : 4;
     }
 }

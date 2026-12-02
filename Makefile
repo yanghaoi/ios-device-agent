@@ -8,7 +8,7 @@ TOOL_NAME = yhagent
 
 yhagent_FILES = src/main.m
 yhagent_CFLAGS = -fobjc-arc
-yhagent_FRAMEWORKS = Foundation UIKit
+yhagent_FRAMEWORKS = Foundation
 yhagent_INSTALL_PATH = /usr/bin
 
 include $(THEOS_MAKE_PATH)/tool.mk

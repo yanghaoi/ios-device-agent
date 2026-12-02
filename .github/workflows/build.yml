@@ -37,8 +37,8 @@ jobs:
           tar -xJf /tmp/sdk.tar.xz -C $THEOS/sdks
           ls $THEOS/sdks
 
-      - name: Install ldid
-        run: brew install ldid || true
+      - name: Install ldid and dpkg
+        run: brew install ldid dpkg || true
 
       - name: Build package
         working-directory: .

@@ -1,5 +1,5 @@
 TARGET = iphone:clang:16.5:14.0
-ARCHS = arm64 arm64e
+ARCHS = arm64e arm64
 INSTALL_TARGET_PROCESSES = 
 
 include $(THEOS)/makefiles/common.mk

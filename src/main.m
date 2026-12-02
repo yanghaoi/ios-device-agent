@@ -1,6 +1,9 @@
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
 #import <dlfcn.h>
 #import <mach/mach.h>
+#import <sys/stat.h>
 
 typedef unsigned int mach_port_name_t;
 typedef void *IOSurfaceRef;

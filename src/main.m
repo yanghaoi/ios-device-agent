@@ -5,17 +5,6 @@
 #import <mach/mach.h>
 #import <sys/stat.h>
 
-typedef unsigned int mach_port_name_t;
-typedef void *IOSurfaceRef;
-
-typedef struct {
-    uint32_t width;
-    uint32_t height;
-    uint32_t bytesPerRow;
-    uint32_t pixelFormat;
-    uint8_t *base;
-} SurfaceInfo;
-
 static void *resolve(const char *name) {
     void *p = dlsym(RTLD_DEFAULT, name);
     if (p) return p;

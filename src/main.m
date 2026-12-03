@@ -27,12 +27,6 @@ static void *resolve(const char *name) {
     return NULL;
 }
 
-static NSString *nsstr_key(const char *symName) {
-    void *sym = resolve(symName);
-    if (!sym) { step("  key %s MISSING", symName); return nil; }
-    return *(NSString *__strong *)sym;
-}
-
 static IOSurfaceRef create_surface(uint32_t w, uint32_t h) {
     uint32_t bpe = 4, bpr = w * bpe;
 
